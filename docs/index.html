@@ -82,6 +82,11 @@ select.mini{font-size:12px;color:var(--mute);padding:2px 0;width:auto}
 .kv{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line);font-size:15px}.kv span{color:var(--mute)}.kv b{font-weight:500;text-align:right}
 .sact{display:flex;gap:8px;margin-top:14px}.sact .b{margin-top:0;flex:1;padding:10px 6px}
 button.b.pri{background:var(--ink);color:var(--bg)}
+.tabs b.bdg.hide{display:none}
+label.f{display:block;flex:1;min-width:0;font-size:12px;color:var(--mute);margin-top:8px}
+label.f input,label.f select{font-size:16px;padding-top:4px}
+label.f.hide{display:none}
+.need{color:var(--ink);font-weight:600}
 </style>
 </head>
 <body>
@@ -160,11 +165,11 @@ button.b.pri{background:var(--ink);color:var(--bg)}
     <button class="b" id="bAddToggle">+ Add new card / EMI details</button>
     <div id="bAddBox" class="hide">
     <h3 style="margin-top:16px">Add card or EMI</h3>
-    <div class="row"><select id="bk"><option value="card">Credit card</option><option value="loan">Loan EMI</option></select><input id="bn" placeholder="Name (e.g. HDFC card)" maxlength="40"></div>
-    <div class="row"><input id="bs" type="number" inputmode="numeric" min="1" max="31" placeholder="Bill day (1-31)"><input id="bd" type="number" inputmode="numeric" min="1" max="31" placeholder="Due day (1-31)"></div>
-    <div class="row"><input id="ba" type="number" inputmode="decimal" min="0" placeholder="Amount ₹ (optional)"><input id="br" type="number" inputmode="numeric" min="0" max="15" placeholder="Remind days before" value="3"></div>
+    <div class="row"><label class="f">Type<select id="bk"><option value="card">Credit card</option><option value="loan">Loan EMI</option></select></label><label class="f">Name<input id="bn" placeholder="e.g. HDFC card" maxlength="40"></label></div>
+    <div class="row"><label class="f" id="bsW">Bill generation day<input id="bs" type="number" inputmode="numeric" min="1" max="31" placeholder="1-31"></label><label class="f">Payment due day<input id="bd" type="number" inputmode="numeric" min="1" max="31" placeholder="1-31"></label></div>
+    <div class="row"><label class="f hide" id="baW">EMI amount ₹<input id="ba" type="number" inputmode="decimal" min="0" placeholder="e.g. 25000"></label><label class="f">Remind days before<input id="br" type="number" inputmode="numeric" min="0" max="15" value="3"></label></div>
     <div class="row"><button class="b" id="addB">Add</button></div>
-    <div style="color:var(--mute);font-size:13px;margin-top:8px">Bill day is when the statement is generated (optional for loans). Due day is the payment due date.</div>
+    <div id="bHint" style="color:var(--mute);font-size:13px;margin-top:8px"></div>
     </div>
   </div>
   <div class="card" id="bl"></div>
@@ -549,7 +554,7 @@ function buildXlsx(){
     ["Budgets",[["Group","Segment","Frequency","Budget (INR)","Per month (INR)","Per year (INR)"],...S.cats.map(c=>{const b=+S.budgets[c.n]||0;return[c.g,c.n,c.f==="y"?"Annual":"Monthly",b,Math.round(c.f==="y"?b/12:b),c.f==="y"?b:b*12]})],[22,22,12,14,15,14]],
     ["Investments",[["Date","Type","Name","Invested (INR)","Current value (INR)","Gain (INR)","Maturity date","Rate % p.a."],
       ...S.invests.slice().sort((a,b)=>a.d<b.d?-1:1).map(x=>[x.d,x.t,x.n||"",x.a,x.cv==null?"":x.cv,x.cv==null?"":x.cv-x.a,x.m||"",x.r||""])],[12,10,28,15,18,12,14,12]],
-    ["Bills",[["Name","Type","Bill day","Due day","Amount (INR)","Remind days before","Next due","Status"],...S.bills.map(b=>{const i=billInfo(b);return[b.n,b.k==="loan"?"Loan EMI":"Credit card",b.sd||"",b.dd,b.a||"",b.rm,iso(i.due),i.days<0?"Overdue":i.days===0?"Due today":"Due in "+i.days+" days"]})],[24,12,10,10,14,18,12,16]],
+    ["Bills",[["Name","Type","Bill day","Due day","Amount (INR)","Remind days before","Next due","Status"],...S.bills.map(b=>{const i=billInfo(b);return[b.n,b.k==="loan"?"Loan EMI":"Credit card",b.sd||"",b.dd,amtFor(b,i.key)||"",b.rm,iso(i.due),i.days<0?"Overdue":i.days===0?"Due today":"Due in "+i.days+" days"]})],[24,12,10,10,14,18,12,16]],
     ["Bill payments",[["Name","Due month","Paid on","Amount (INR)"],...S.bills.flatMap(b=>(b.pays||[]).slice().sort((x,y)=>x.d<y.d?-1:1).map(p=>[b.n,p.ym,p.d,p.a||""]))],[24,12,12,14]],
     ["Tasks",[["Task","Due date","Priority","Status"],...S.tasks.map(x=>[x.t,x.due||"",x.hi?"High":"Normal",x.done?"Done":"Open"])],[40,12,10,10]]
   ];
@@ -580,10 +585,18 @@ const monthDay=(y,m,d)=>{const f=new Date(y,m,1),dim=new Date(f.getFullYear(),f.
 const dueOn=(b,y,m)=>monthDay(y,m,b.dd);
 const stmtFor=(b,due)=>b.sd?monthDay(due.getFullYear(),due.getMonth()+(b.sd<b.dd?0:-1),b.sd):null;
 const ymOf=d=>iso(d).slice(0,7);
+const ymLabel=ym=>fmt(new Date(+ym.slice(0,4),+ym.slice(5)-1,1),{month:"short",year:"numeric"});
+// card: amount entered per month once the statement arrives; EMI: base amount plus revisions from a month onward
+function amtFor(b,ym){
+  if(b.k!=="loan")return +((b.amts||{})[ym])||0;
+  const r=(b.revs||[]).filter(x=>x.from<=ym).sort((x,y)=>x.from<y.from?1:-1)[0];
+  return r?r.a:(+b.a||0);
+}
+const startYm=b=>(b.created||"0000-00").slice(0,7);
 function billInfo(b){
   const t=D8(today());let cur=null;
   for(let i=-1;i<=6&&!cur;i++){const due=dueOn(b,t.getFullYear(),t.getMonth()+i);
-    if(iso(due)<(b.created||"0000"))continue;
+    if(ymOf(due)<startYm(b))continue;
     if((b.pays||[]).some(p=>p.ym===ymOf(due)))continue;
     cur=due}
   if(!cur)cur=dueOn(b,t.getFullYear(),t.getMonth()+7);
@@ -600,11 +613,11 @@ let bM=(()=>{const t=D8(today());return{y:t.getFullYear(),m:t.getMonth()}})(),op
 const dm=d=>fmt(d,{day:"numeric",month:"short"});
 // status of one bill for the month being viewed
 function billMonth(b,y,m){
-  const due=dueOn(b,y,m);if(iso(due)<(b.created||"0000"))return null;
+  const due=dueOn(b,y,m);if(ymOf(due)<startYm(b))return null;
   const ym=ymOf(due),pay=(b.pays||[]).find(p=>p.ym===ym)||null,days=Math.round((due-D8(today()))/DAY);
   const st=pay?"paid":days<0?"over":days===0?"today":days<=b.rm?"soon":"up";
   const label=pay?"Paid":st==="over"?`Overdue ${-days}d`:st==="today"?"Due today":st==="soon"?`Due in ${days}d`:"Upcoming";
-  return{b,due,ym,pay,days,st,label,stmt:stmtFor(b,due)};
+  return{b,due,ym,pay,days,st,label,stmt:stmtFor(b,due),amt:amtFor(b,ym)};
 }
 function renderBills(){
   const {y,m}=bM,first=new Date(y,m,1);
@@ -612,7 +625,7 @@ function renderBills(){
   const rows=S.bills.map(b=>billMonth(b,y,m)).filter(Boolean);
   const rank={over:0,today:1,soon:2,up:3,paid:4};
   rows.sort((a,c)=>rank[a.st]-rank[c.st]||a.due-c.due);
-  const paid=rows.filter(r=>r.pay),pend=rows.filter(r=>!r.pay),amt=r=>+r.b.a||0;
+  const paid=rows.filter(r=>r.pay),pend=rows.filter(r=>!r.pay),amt=r=>r.amt;
   $("bPaid").textContent=paid.length+" / "+rows.length;
   $("bPend").textContent=inr(pend.reduce((t,r)=>t+amt(r),0));
   $("bOver").textContent=rows.filter(r=>r.st==="over").length;
@@ -621,7 +634,7 @@ function renderBills(){
   $("bl").innerHTML=rows.length?rows.map(r=>{const b=r.b;
     return `<div class="bc ${r.st}" data-open="${b.id}" role="button" tabindex="0">
       <div class="bt"><div class="bn">${esc(b.n)} <span class="pill">${b.k==="loan"?"EMI":"Card"}</span></div>
-        <small>${r.pay?`Paid ${dm(D8(r.pay.d))}${r.pay.a?" · "+inr(r.pay.a):""}`:`Due ${dm(r.due)}${b.a?" · "+inr(b.a):""}`}</small></div>
+        <small>${r.pay?`Paid ${dm(D8(r.pay.d))}${r.pay.a?" · "+inr(r.pay.a):""}`:`Due ${dm(r.due)} · ${r.amt?inr(r.amt):r.stmt&&iso(r.stmt)>today()?`bill on ${dm(r.stmt)}`:`<span class="need">enter bill amount</span>`}`}</small></div>
       <span class="sp ${r.st}">${r.pay?"✓ ":""}${r.label}</span><span class="chev">›</span></div>`}).join(""):'<div class="empty">No bills this month</div>';
   $("bl").querySelectorAll("[data-open]").forEach(e=>{const go=()=>{openB=+e.dataset.open;bMode="view";renderSheet()};e.onclick=go;e.onkeydown=ev=>{if(ev.key==="Enter")go()}});
   renderSheet();
@@ -630,23 +643,36 @@ function closeSheet(){openB=null;$("bsheet").classList.add("hide")}
 function renderSheet(){
   const sh=$("bsheet"),b=S.bills.find(x=>x.id===openB);
   if(!b){sh.classList.add("hide");return}
-  const r=billMonth(b,bM.y,bM.m)||{due:dueOn(b,bM.y,bM.m),pay:null,st:"up",label:"Before start",stmt:stmtFor(b,dueOn(b,bM.y,bM.m)),ym:ymOf(dueOn(b,bM.y,bM.m)),days:0};
+  const r=billMonth(b,bM.y,bM.m)||{due:dueOn(b,bM.y,bM.m),pay:null,st:"up",label:"Before start",stmt:stmtFor(b,dueOn(b,bM.y,bM.m)),ym:ymOf(dueOn(b,bM.y,bM.m)),days:0,amt:amtFor(b,ymOf(dueOn(b,bM.y,bM.m)))};
+  const loan=b.k==="loan";
   const mon=fmt(new Date(bM.y,bM.m,1),{month:"long",year:"numeric"});
   const hist=(b.pays||[]).slice().sort((x,y)=>x.ym<y.ym?1:-1).slice(0,12);
   let body="";
   if(bMode==="pay"){
-    body=`<div class="row"><input type="number" inputmode="decimal" id="sPa" value="${b.a||""}" placeholder="Amount paid ₹" min="0" step="0.01"><input type="date" id="sPd" value="${today()}"></div>
+    body=`<div class="row"><input type="number" inputmode="decimal" id="sPa" value="${r.amt||""}" placeholder="Amount paid ₹" min="0" step="0.01"><input type="date" id="sPd" value="${today()}"></div>
       <button class="b" id="sPs">Mark ${mon} as paid</button><button class="link" id="sCancel">Cancel</button>`;
+  }else if(bMode==="amt"){
+    body=`<label class="f">Bill amount for ${mon} ₹<input type="number" inputmode="decimal" id="sAm" value="${r.amt||""}" min="0" step="0.01" placeholder="As per statement"></label>
+      <button class="b" id="sAmSave">Save amount</button><button class="link" id="sCancel">Cancel</button>`;
+  }else if(bMode==="rev"){
+    const revs=(b.revs||[]).slice().sort((x,y)=>x.from<y.from?1:-1);
+    body=`<div class="row"><label class="f">New EMI amount ₹<input type="number" inputmode="decimal" id="sRa" value="${r.amt||""}" min="0" step="0.01"></label><label class="f">Effective from<input type="month" id="sRf" value="${r.ym}"></label></div>
+      <button class="b" id="sRsave">Save revised EMI</button><button class="link" id="sCancel">Cancel</button>
+      <div style="color:var(--mute);font-size:13px;margin-top:6px">Earlier months keep their old EMI. Use this after a prepayment or a repo rate change.</div>
+      <h3 style="margin-top:16px">EMI history</h3>
+      <div class="kv"><span>Starting EMI</span><b>${b.a?inr(b.a):"Not set"}</b></div>
+      ${revs.map(x=>`<div class="kv"><span>From ${ymLabel(x.from)}</span><b>${inr(x.a)} <button class="ghost" data-rx="${x.from}" aria-label="Remove">✕</button></b></div>`).join("")}`;
   }else if(bMode==="edit"){
-    body=`<div class="row"><select id="sEk"><option value="card" ${b.k==="card"?"selected":""}>Credit card</option><option value="loan" ${b.k==="loan"?"selected":""}>Loan EMI</option></select><input id="sEn" value="${esc(b.n)}" maxlength="40"></div>
-      <div class="row"><input type="number" inputmode="numeric" id="sEs" value="${b.sd||""}" min="1" max="31" placeholder="Bill day"><input type="number" inputmode="numeric" id="sEd" value="${b.dd}" min="1" max="31" placeholder="Due day"></div>
-      <div class="row"><input type="number" inputmode="decimal" id="sEa" value="${b.a||""}" min="0" placeholder="Amount ₹"><input type="number" inputmode="numeric" id="sEr" value="${b.rm}" min="0" max="15" placeholder="Remind days before"></div>
-      <button class="b" id="sEsave">Save</button><button class="link" id="sCancel">Cancel</button>`;
+    body=`<div class="row"><label class="f">Type<select id="sEk"><option value="card" ${!loan?"selected":""}>Credit card</option><option value="loan" ${loan?"selected":""}>Loan EMI</option></select></label><label class="f">Name<input id="sEn" value="${esc(b.n)}" maxlength="40"></label></div>
+      <div class="row"><label class="f">Bill generation day<input type="number" inputmode="numeric" id="sEs" value="${b.sd||""}" min="1" max="31" placeholder="${loan?"Optional":"1-31"}"></label><label class="f">Payment due day<input type="number" inputmode="numeric" id="sEd" value="${b.dd}" min="1" max="31"></label></div>
+      <div class="row"><label class="f">Remind days before<input type="number" inputmode="numeric" id="sEr" value="${b.rm}" min="0" max="15"></label><span style="flex:1"></span></div>
+      <button class="b" id="sEsave">Save</button><button class="link" id="sCancel">Cancel</button>
+      <div style="color:var(--mute);font-size:13px;margin-top:6px">${loan?"To change the EMI amount, use Revise EMI.":"Bill amounts are entered month by month."}</div>`;
   }else{
     body=`<div class="sban ${r.st}">${r.pay?`✓ Paid on ${dm(D8(r.pay.d))}${r.pay.a?" · "+inr(r.pay.a):""}`:r.st==="over"?`Overdue by ${-r.days} day${r.days===-1?"":"s"}`:r.st==="today"?"Due today":`Due in ${r.days} day${r.days===1?"":"s"}`}<small>${mon}</small></div>
       <div class="kv"><span>Due date</span><b>${fmt(r.due,{weekday:"short",day:"numeric",month:"short",year:"numeric"})}</b></div>
       <div class="kv"><span>Bill generated</span><b>${r.stmt?fmt(r.stmt,{day:"numeric",month:"short"}):"Not set"}</b></div>
-      <div class="kv"><span>Amount</span><b>${b.a?inr(b.a):"Not set"}</b></div>
+      <div class="kv"><span>${loan?"EMI amount":"Bill amount"}</span><b>${r.amt?inr(r.amt):`<span class="need">Not entered</span>`} <button class="link" id="${loan?"sRev":"sAmt"}" style="margin-left:6px;padding:0">${loan?"Revise":r.amt?"Change":"Enter"}</button></b></div>
       <div class="kv"><span>Reminder</span><b>${b.rm?b.rm+" days before, ":""}on the day, 9 PM</b></div>
       <div class="sact">${r.pay?`<button class="b" id="sUndo">Undo payment</button>`:`<button class="b pri" id="sPay">Mark as paid</button>`}
         <button class="b" id="sEdit">Edit</button><button class="b" id="sCal">Calendar</button></div>
@@ -659,13 +685,19 @@ function renderSheet(){
   const g=id=>$(id);g("sBack").onclick=g("sClose").onclick=closeSheet;
   const c=g("sCancel");if(c)c.onclick=()=>{bMode="view";renderSheet()};
   if(g("sPay"))g("sPay").onclick=()=>{bMode="pay";renderSheet()};
+  if(g("sAmt"))g("sAmt").onclick=()=>{bMode="amt";renderSheet()};
+  if(g("sRev"))g("sRev").onclick=()=>{bMode="rev";renderSheet()};
+  if(g("sAmSave"))g("sAmSave").onclick=()=>{const v=parseFloat(g("sAm").value)||0;b.amts=b.amts||{};if(v>0)b.amts[r.ym]=v;else delete b.amts[r.ym];bMode="view";save();render()};
+  if(g("sRsave"))g("sRsave").onclick=()=>{const v=parseFloat(g("sRa").value),f=g("sRf").value;if(!(v>0)||!/^\d{4}-\d{2}$/.test(f))return;
+    if(!b.a&&!(b.revs||[]).length)b.a=v;else{b.revs=(b.revs||[]).filter(x=>x.from!==f);b.revs.push({from:f,a:v})}bMode="view";save();render()};
+  sh.querySelectorAll("[data-rx]").forEach(e=>e.onclick=()=>{b.revs=(b.revs||[]).filter(x=>x.from!==e.dataset.rx);save();render()});
   if(g("sEdit"))g("sEdit").onclick=()=>{bMode="edit";renderSheet()};
   if(g("sCal"))g("sCal").onclick=()=>exportIcs([b]);
   if(g("sUndo"))g("sUndo").onclick=()=>{b.pays=(b.pays||[]).filter(p=>p.ym!==r.ym);save();render()};
   if(g("sDel"))g("sDel").onclick=()=>{if(!confirm("Delete "+b.n+" and its payment history?"))return;S.bills=S.bills.filter(x=>x.id!==b.id);closeSheet();save();render()};
   if(g("sPs"))g("sPs").onclick=()=>{(b.pays=b.pays||[]).push({ym:r.ym,d:g("sPd").value||today(),a:parseFloat(g("sPa").value)||0});bMode="view";save();render()};
   if(g("sEsave"))g("sEsave").onclick=()=>{const n=g("sEn").value.trim(),dd=parseInt(g("sEd").value);if(!n||!(dd>=1&&dd<=31))return;
-    const sd=parseInt(g("sEs").value),rm=parseInt(g("sEr").value);b.k=g("sEk").value;b.n=n;b.dd=dd;b.sd=sd>=1&&sd<=31?sd:0;b.a=parseFloat(g("sEa").value)||0;b.rm=rm>=0&&rm<=15?rm:3;bMode="view";save();render()};
+    const sd=parseInt(g("sEs").value),rm=parseInt(g("sEr").value);b.k=g("sEk").value;b.n=n;b.dd=dd;b.sd=sd>=1&&sd<=31?sd:0;b.rm=rm>=0&&rm<=15?rm:3;bMode="view";save();render()};
 }
 const bShift=n=>{const d=new Date(bM.y,bM.m+n,1);bM={y:d.getFullYear(),m:d.getMonth()};renderBills()};
 $("bPrev").onclick=()=>bShift(-1);$("bNext").onclick=()=>bShift(1);
@@ -673,10 +705,14 @@ $("bNow").onclick=()=>{const t=D8(today());bM={y:t.getFullYear(),m:t.getMonth()}
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&openB)closeSheet()});
 $("addB").onclick=()=>{const n=$("bn").value.trim(),dd=parseInt($("bd").value);if(!n||!(dd>=1&&dd<=31))return;
   const sd=parseInt($("bs").value),rm=parseInt($("br").value);
-  S.bills.push({id:Date.now(),k:$("bk").value,n,sd:sd>=1&&sd<=31?sd:0,dd,a:parseFloat($("ba").value)||0,rm:rm>=0&&rm<=15?rm:3,created:today(),pays:[]});
+  const k=$("bk").value;S.bills.push({id:Date.now(),k,n,sd:sd>=1&&sd<=31?sd:0,dd,a:k==="loan"?parseFloat($("ba").value)||0:0,rm:rm>=0&&rm<=15?rm:3,created:today(),pays:[],amts:{},revs:[]});
   $("bn").value="";$("bs").value="";$("bd").value="";$("ba").value="";$("br").value="3";bAddShow(false);save();render()};
 $("bIcs").onclick=()=>exportIcs(S.bills);
 const bAddShow=on=>{$("bAddBox").classList.toggle("hide",!on);$("bAddToggle").textContent=on?"✕ Close":"+ Add new card / EMI details";if(on)$("bn").focus()};
+const bKind=()=>{const loan=$("bk").value==="loan";$("baW").classList.toggle("hide",!loan);
+  $("bsW").firstChild.textContent=loan?"Bill generation day (optional)":"Bill generation day";
+  $("bHint").textContent=loan?"The EMI amount repeats every month. If it changes later, open the EMI and tap Revise.":"Card bill amounts change every month, so you enter each month's amount after the statement comes (tap the card, then Enter)."};
+$("bk").onchange=bKind;bKind();
 $("bAddToggle").onclick=()=>bAddShow($("bAddBox").classList.contains("hide"));
 
 // calendar file: one event per due date (and bill date) for the next 12 months, each with phone alarms
@@ -691,7 +727,7 @@ function exportIcs(list){
     const due=dueOn(b,t0.getFullYear(),t0.getMonth()+i),key=ymOf(due);
     if(due>=t0&&!(b.pays||[]).some(p=>p.ym===key)){
       const al=[];if(b.rm>0)al.push("-PT"+(b.rm*24-21)+"H");al.push("PT21H");   // alarms at 9 PM: b.rm days before the due date, and on the due date
-      ev(b.id+"-due-"+d8(due),`${b.n} ${b.k==="loan"?"EMI":"bill"} due${b.a?" "+inr(b.a):""}`,`Payment due for ${b.n}`,due,al);count++}
+      ev(b.id+"-due-"+d8(due),`${b.n} ${b.k==="loan"?"EMI":"bill"} due${amtFor(b,key)?" "+inr(amtFor(b,key)):""}`,`Payment due for ${b.n}`,due,al);count++}
     const st=stmtFor(b,due);
     if(st&&st>=t0){ev(b.id+"-bill-"+d8(st),`${b.n} bill generated`,`Statement date for ${b.n}`,st,["PT21H"]);count++}}});
   L.push("END:VCALENDAR");
